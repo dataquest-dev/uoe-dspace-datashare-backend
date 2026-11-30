@@ -1651,6 +1651,11 @@ public class StatisticsRestRepositoryIT extends AbstractControllerIntegrationTes
                              .andExpect(status().isBadRequest());
         getClient(adminToken).perform(get(reportUrl).param("size", "ten"))
                              .andExpect(status().isBadRequest());
+        // a parameter that is given must be a number, even when it is empty
+        getClient(adminToken).perform(get(reportUrl).param("page", ""))
+                             .andExpect(status().isBadRequest());
+        getClient(adminToken).perform(get(reportUrl).param("size", " "))
+                             .andExpect(status().isBadRequest());
     }
 
     @Test

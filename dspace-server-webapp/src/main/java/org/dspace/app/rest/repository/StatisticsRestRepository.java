@@ -93,7 +93,7 @@ public class StatisticsRestRepository extends DSpaceRestRepository<UsageReportRe
 
     private int getIntParameter(HttpServletRequest request, String name, int defaultValue) {
         String value = request.getParameter(name);
-        if (StringUtils.isBlank(value)) {
+        if (value == null) {
             return defaultValue;
         }
         try {
