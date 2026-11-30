@@ -1087,7 +1087,7 @@ public class ItemServiceIT extends AbstractIntegrationTestWithDatabase {
                 after.stream().anyMatch(rp -> rp.getStartDate() == null || !rp.getStartDate().after(new Date())));
             assertTrue("the item-level embargo (future-dated READ) must still be present after the move",
                 after.stream().anyMatch(rp -> rp.getStartDate() != null && rp.getStartDate().after(new Date())));
-            // #1205: an embargo is a TYPE_CUSTOM policy with a start date, also after the move.
+            // An embargo is a TYPE_CUSTOM policy with a start date, also after the move.
             assertTrue("the item-level embargo policy must stay TYPE_CUSTOM after the move",
                 after.stream().allMatch(rp -> ResourcePolicy.TYPE_CUSTOM.equals(rp.getRpType())));
         } finally {
@@ -1097,7 +1097,7 @@ public class ItemServiceIT extends AbstractIntegrationTestWithDatabase {
 
     @Test
     public void testMoveItemWithInheritPoliciesKeepsEmbargoPolicyCustom() throws Exception {
-        // #1205: the embargo applied on approval (dc.date.embargo -> EmbargoSetter) is a TYPE_CUSTOM READ
+        // The embargo applied on approval (dc.date.embargo -> EmbargoSetter) is a TYPE_CUSTOM READ
         // policy with a start date. A move with inherit policies must keep it TYPE_CUSTOM, not TYPE_INHERITED.
         context.turnOffAuthorisationSystem();
         try {
