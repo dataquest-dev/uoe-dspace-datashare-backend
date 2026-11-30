@@ -14,6 +14,7 @@ import static org.dspace.app.rest.utils.UsageReportUtils.TOP_COUNTRIES_REPORT_ID
 import static org.dspace.app.rest.utils.UsageReportUtils.TOTAL_DOWNLOADS_REPORT_ID;
 import static org.dspace.app.rest.utils.UsageReportUtils.TOTAL_VISITS_PER_MONTH_REPORT_ID;
 import static org.dspace.app.rest.utils.UsageReportUtils.TOTAL_VISITS_REPORT_ID;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,7 +29,9 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
 import org.apache.commons.lang3.StringUtils;
+import org.dspace.app.rest.matcher.PageMatcher;
 import org.dspace.app.rest.matcher.UsageReportMatcher;
 import org.dspace.app.rest.model.UsageReportPointCityRest;
 import org.dspace.app.rest.model.UsageReportPointCountryRest;
@@ -63,6 +66,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.web.servlet.ResultActions;
 
 /**
  * Integration test to test the /api/statistics/usagereports/ endpoints, see {@link UsageReportUtils} and
@@ -71,6 +75,10 @@ import org.springframework.http.HttpStatus;
  * @author Maria Verdonck (Atmire) on 10/06/2020
  */
 public class StatisticsRestRepositoryIT extends AbstractControllerIntegrationTest {
+
+    // Paging contract of the repository-wide (site) TotalVisits report: default and maximum points per page.
+    private static final int DEFAULT_POINTS_PAGE_SIZE = 10;
+    private static final int MAX_POINTS_PAGE_SIZE = 100;
 
     @Autowired
     ConfigurationService configurationService;
@@ -1450,51 +1458,236 @@ public class StatisticsRestRepositoryIT extends AbstractControllerIntegrationTes
     }
 
     @Test
-    public void usageReportsSearch_Site_ReturnsAllItemsWhenLimitNotPositive() throws Exception {
+    public void usageReportsSearch_Site_ReturnsFirstPageOfAllVisitedItems() throws Exception {
         // ** GIVEN **
-        // The repository wide usage report is configured without a positive top-items limit, meaning every
-        // visited item should be returned so the UI can paginate through all datasets (see issue #726).
+        // The repository wide usage report is configured without a positive top-items limit, so every visited item
+        // is part of the report. Only the first page is resolved and returned; the UI requests the next pages from
+        // the server, so the report stays fast however many items were visited.
+        String originalTopItemsLimit = configurationService.getProperty("usage-statistics.topItemsLimit");
         configurationService.setProperty("usage-statistics.topItemsLimit", 0);
+        try {
+            int numberOfItems = DEFAULT_POINTS_PAGE_SIZE + 2;
+            context.turnOffAuthorisationSystem();
+            Site site = SiteBuilder.createSite(context).build();
+            List<Item> items = createItems(numberOfItems);
+            context.restoreAuthSystemState();
 
-        int numberOfItems = 12;
+            // ** WHEN **
+            // We register a view event for every item, so each one is part of the global report with 1 view.
+            for (Item item : items) {
+                postItemViews(item, 1);
+            }
+
+            // ** THEN **
+            // The report holds one page of points plus the paging metadata covering every visited item. The search
+            // parameters page through the list of reports, not the points: the UI sends page=-1&size=10 there.
+            String reportId = site.getID() + "_" + TOTAL_VISITS_REPORT_ID;
+            String searchUrl = "/api/statistics/usagereports/search/object?uri=http://localhost:8080/server/api/core"
+                + "/sites/" + site.getID();
+            for (String[] searchPaging : List.of(new String[] {"-1", "10"}, new String[] {"0", "1"})) {
+                getClient(adminToken)
+                    .perform(get(searchUrl).param("page", searchPaging[0]).param("size", searchPaging[1]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$._embedded.usagereports[0].id", Matchers.is(reportId)))
+                    .andExpect(jsonPath("$._embedded.usagereports[0]._links.self.href",
+                                        Matchers.endsWith("/api/statistics/usagereports/" + reportId)))
+                    .andExpect(jsonPath("$._embedded.usagereports[0].points",
+                                        Matchers.hasSize(DEFAULT_POINTS_PAGE_SIZE)))
+                    .andExpect(jsonPath("$._embedded.usagereports[0].pointsPage", PageMatcher
+                        .pageEntryWithTotalPagesAndElements(0, DEFAULT_POINTS_PAGE_SIZE, 2, numberOfItems)));
+            }
+
+            // Items with the same number of views keep their order across pages: both pages together hold every
+            // visited item exactly once.
+            List<String> pointIds = new ArrayList<>();
+            pointIds.addAll(getPointIds(getClient(adminToken).perform(get("/api/statistics/usagereports/" + reportId)
+                .param("page", "0").param("size", String.valueOf(DEFAULT_POINTS_PAGE_SIZE)))));
+            pointIds.addAll(getPointIds(getClient(adminToken).perform(get("/api/statistics/usagereports/" + reportId)
+                .param("page", "1").param("size", String.valueOf(DEFAULT_POINTS_PAGE_SIZE)))));
+            assertThat(pointIds, Matchers.containsInAnyOrder(
+                items.stream().map(item -> item.getID().toString()).toArray()));
+        } finally {
+            configurationService.setProperty("usage-statistics.topItemsLimit", originalTopItemsLimit);
+        }
+    }
+
+    @Test
+    public void totalVisitsReport_Site_ReturnsRequestedPageOrderedByViews() throws Exception {
+        // ** GIVEN **
         context.turnOffAuthorisationSystem();
         Site site = SiteBuilder.createSite(context).build();
-        List<Item> items = new ArrayList<>();
-        for (int i = 0; i < numberOfItems; i++) {
-            items.add(ItemBuilder.createItem(context, collectionNotVisited)
-                                 .withTitle("Statistics pagination item " + i).build());
-        }
+        List<Item> items = createItems(5);
         context.restoreAuthSystemState();
 
         // ** WHEN **
-        // We register a view event for every item, so each one shows up in the global report with 1 view.
-        ObjectMapper mapper = new ObjectMapper();
-        List<UsageReportPointRest> expectedPoints = new ArrayList<>();
-        for (Item item : items) {
-            ViewEventRest viewEventRest = new ViewEventRest();
-            viewEventRest.setTargetType("item");
-            viewEventRest.setTargetId(item.getID());
-            getClient().perform(post("/api/statistics/viewevents")
-                .content(mapper.writeValueAsBytes(viewEventRest))
-                .contentType(contentType))
-                       .andExpect(status().isCreated());
-            expectedPoints.add(getExpectedDsoViews(item, 1));
-        }
+        // Every item gets a distinct number of views (5, 4, 3, 2, 1), so the ranking follows the creation order.
+        postDescendingItemViews(items);
 
         // ** THEN **
-        // The global TotalVisits report contains a point for every visited item (not just the legacy first 10),
-        // and each point matches the expected item (id/label/views), regardless of ordering.
+        // The second page of two holds the 3rd and 4th most viewed items, in ranking order.
         getClient(adminToken)
-            .perform(get("/api/statistics/usagereports/search/object?uri=http://localhost:8080/server/api/core" +
-                         "/sites/" + site.getID()))
+            .perform(get("/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID)
+                         .param("page", "1")
+                         .param("size", "2"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$._embedded.usagereports", Matchers.containsInAnyOrder(
-                UsageReportMatcher.matchUsageReport(
+            .andExpect(jsonPath("$", UsageReportMatcher.matchUsageReportWithOrderedPoints(
+                site.getID() + "_" + TOTAL_VISITS_REPORT_ID,
+                TOTAL_VISITS_REPORT_ID,
+                List.of(
+                    getExpectedDsoViews(items.get(2), 3),
+                    getExpectedDsoViews(items.get(3), 2)
+                )
+            )))
+            .andExpect(jsonPath("$.pointsPage", PageMatcher.pageEntryWithTotalPagesAndElements(1, 2, 3, 5)));
+    }
+
+    @Test
+    public void totalVisitsReport_Site_WithoutPagingParameters_ReturnsFirstPage() throws Exception {
+        // ** GIVEN **
+        context.turnOffAuthorisationSystem();
+        Site site = SiteBuilder.createSite(context).build();
+        List<Item> items = createItems(3);
+        context.restoreAuthSystemState();
+
+        // ** WHEN **
+        postDescendingItemViews(items);
+
+        // ** THEN **
+        // The single report endpoint returns the same top items as the search endpoint, not the site's own visits.
+        getClient(adminToken)
+            .perform(get("/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", UsageReportMatcher.matchUsageReportWithOrderedPoints(
+                site.getID() + "_" + TOTAL_VISITS_REPORT_ID,
+                TOTAL_VISITS_REPORT_ID,
+                List.of(
+                    getExpectedDsoViews(items.get(0), 3),
+                    getExpectedDsoViews(items.get(1), 2),
+                    getExpectedDsoViews(items.get(2), 1)
+                )
+            )))
+            .andExpect(jsonPath("$.pointsPage",
+                                PageMatcher.pageEntryWithTotalPagesAndElements(0, DEFAULT_POINTS_PAGE_SIZE, 1, 3)));
+    }
+
+    @Test
+    public void totalVisitsReport_Site_TopItemsLimitCapsTotal() throws Exception {
+        // ** GIVEN **
+        // A positive top-items limit caps the whole ranking, not just one page.
+        String originalTopItemsLimit = configurationService.getProperty("usage-statistics.topItemsLimit");
+        configurationService.setProperty("usage-statistics.topItemsLimit", 3);
+        try {
+            context.turnOffAuthorisationSystem();
+            Site site = SiteBuilder.createSite(context).build();
+            List<Item> items = createItems(5);
+            context.restoreAuthSystemState();
+
+            // ** WHEN **
+            postDescendingItemViews(items);
+
+            // ** THEN **
+            // Only the 3 most viewed items are ranked, so the second page of two holds just the 3rd one.
+            getClient(adminToken)
+                .perform(get("/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID)
+                             .param("page", "1")
+                             .param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", UsageReportMatcher.matchUsageReportWithOrderedPoints(
                     site.getID() + "_" + TOTAL_VISITS_REPORT_ID,
                     TOTAL_VISITS_REPORT_ID,
-                    expectedPoints
-                )
-            )));
+                    List.of(getExpectedDsoViews(items.get(2), 3))
+                )))
+                .andExpect(jsonPath("$.pointsPage", PageMatcher.pageEntryWithTotalPagesAndElements(1, 2, 2, 3)));
+        } finally {
+            configurationService.setProperty("usage-statistics.topItemsLimit", originalTopItemsLimit);
+        }
+    }
+
+    @Test
+    public void totalVisitsReport_Site_KeepsDeletedItemAsIdPoint() throws Exception {
+        // ** GIVEN **
+        // Statistics of a deleted item stay in Solr. Skipping it would need every ranked item to be resolved, which
+        // breaks paging, so the item stays in the ranking with its raw id as label.
+        context.turnOffAuthorisationSystem();
+        Site site = SiteBuilder.createSite(context).build();
+        Item deletedItem = createItems(1).get(0);
+        context.restoreAuthSystemState();
+        postItemViews(deletedItem, 2);
+        String deletedItemId = deletedItem.getID().toString();
+        ItemBuilder.deleteItem(deletedItem.getID());
+
+        // ** THEN **
+        UsageReportPointDsoTotalVisitsRest expectedPoint = new UsageReportPointDsoTotalVisitsRest();
+        expectedPoint.setType("item");
+        expectedPoint.setId(deletedItemId);
+        expectedPoint.setLabel(deletedItemId);
+        expectedPoint.addValue("views", 2);
+        getClient(adminToken)
+            .perform(get("/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", UsageReportMatcher.matchUsageReportWithOrderedPoints(
+                site.getID() + "_" + TOTAL_VISITS_REPORT_ID,
+                TOTAL_VISITS_REPORT_ID,
+                List.of(expectedPoint)
+            )))
+            .andExpect(jsonPath("$.pointsPage",
+                                PageMatcher.pageEntryWithTotalPagesAndElements(0, DEFAULT_POINTS_PAGE_SIZE, 1, 1)));
+    }
+
+    @Test
+    public void totalVisitsReport_Site_InvalidPagingParameters_BadRequest() throws Exception {
+        context.turnOffAuthorisationSystem();
+        Site site = SiteBuilder.createSite(context).build();
+        context.restoreAuthSystemState();
+        String reportUrl = "/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID;
+
+        getClient(adminToken).perform(get(reportUrl).param("page", "-1"))
+                             .andExpect(status().isBadRequest());
+        getClient(adminToken).perform(get(reportUrl).param("page", "first"))
+                             .andExpect(status().isBadRequest());
+        getClient(adminToken).perform(get(reportUrl).param("size", "0"))
+                             .andExpect(status().isBadRequest());
+        getClient(adminToken).perform(get(reportUrl).param("size", String.valueOf(MAX_POINTS_PAGE_SIZE + 1)))
+                             .andExpect(status().isBadRequest());
+        getClient(adminToken).perform(get(reportUrl).param("size", "ten"))
+                             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    public void totalVisitsReport_Site_PagingParameterBoundaries_Ok() throws Exception {
+        context.turnOffAuthorisationSystem();
+        Site site = SiteBuilder.createSite(context).build();
+        context.restoreAuthSystemState();
+        String reportUrl = "/api/statistics/usagereports/" + site.getID() + "_" + TOTAL_VISITS_REPORT_ID;
+
+        getClient(adminToken).perform(get(reportUrl).param("page", "0").param("size", "1"))
+                             .andExpect(status().isOk())
+                             .andExpect(jsonPath("$.pointsPage", PageMatcher.pageEntry(0, 1)));
+        getClient(adminToken).perform(get(reportUrl).param("size", String.valueOf(MAX_POINTS_PAGE_SIZE)))
+                             .andExpect(status().isOk())
+                             .andExpect(jsonPath("$.pointsPage", PageMatcher.pageEntry(0, MAX_POINTS_PAGE_SIZE)));
+        // A page far past the end (whose offset does not fit in an int) is empty, not an error.
+        getClient(adminToken).perform(get(reportUrl).param("page", String.valueOf(Integer.MAX_VALUE))
+                                                    .param("size", String.valueOf(MAX_POINTS_PAGE_SIZE)))
+                             .andExpect(status().isOk())
+                             .andExpect(jsonPath("$.points", empty()))
+                             .andExpect(jsonPath("$.pointsPage.totalElements", Matchers.is(0)));
+    }
+
+    @Test
+    public void totalVisitsReport_NotSite_HasNoPointsPageAndIgnoresPagingParameters() throws Exception {
+        // Only the repository-wide report is paged; other reports keep returning all their points.
+        getClient(adminToken)
+            .perform(get("/api/statistics/usagereports/" + itemVisited.getID() + "_" + TOTAL_VISITS_REPORT_ID)
+                         .param("page", "-1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.points", Matchers.hasSize(1)))
+            .andExpect(jsonPath("$.pointsPage").doesNotExist());
+        getClient(adminToken)
+            .perform(get("/api/statistics/usagereports/search/object?uri=http://localhost:8080/server/api/core" +
+                         "/collections/" + collectionNotVisited.getID()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$._embedded.usagereports[*].pointsPage").isEmpty());
     }
 
     @Test
@@ -1843,5 +2036,39 @@ public class StatisticsRestRepositoryIT extends AbstractControllerIntegrationTes
         point.setId(id);
 
         return point;
+    }
+
+    private List<Item> createItems(int numberOfItems) {
+        List<Item> items = new ArrayList<>();
+        for (int i = 0; i < numberOfItems; i++) {
+            items.add(ItemBuilder.createItem(context, collectionNotVisited)
+                                 .withTitle("Statistics paging item " + i).build());
+        }
+        return items;
+    }
+
+    private List<String> getPointIds(ResultActions reportRequest) throws Exception {
+        String report = reportRequest.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(report, "$.points[*].id");
+    }
+
+    private void postItemViews(Item item, int views) throws Exception {
+        ViewEventRest viewEventRest = new ViewEventRest();
+        viewEventRest.setTargetType("item");
+        viewEventRest.setTargetId(item.getID());
+        byte[] content = new ObjectMapper().writeValueAsBytes(viewEventRest);
+        for (int i = 0; i < views; i++) {
+            getClient().perform(post("/api/statistics/viewevents")
+                .content(content)
+                .contentType(contentType))
+                       .andExpect(status().isCreated());
+        }
+    }
+
+    // Gives the first item the most views and every next item one view less, down to 1 view for the last item.
+    private void postDescendingItemViews(List<Item> items) throws Exception {
+        for (int i = 0; i < items.size(); i++) {
+            postItemViews(items.get(i), items.size() - i);
+        }
     }
 }

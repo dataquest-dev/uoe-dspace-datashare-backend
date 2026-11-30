@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.solr.client.solrj.SolrServerException;
@@ -20,13 +22,14 @@ import org.dspace.app.rest.model.UsageReportPointCountryRest;
 import org.dspace.app.rest.model.UsageReportPointDateRest;
 import org.dspace.app.rest.model.UsageReportPointDsoTotalVisitsRest;
 import org.dspace.app.rest.model.UsageReportRest;
+import org.dspace.authorize.service.AuthorizeService;
 import org.dspace.content.Bitstream;
 import org.dspace.content.DSpaceObject;
 import org.dspace.content.Item;
 import org.dspace.content.Site;
+import org.dspace.content.service.ItemService;
 import org.dspace.core.Constants;
 import org.dspace.core.Context;
-import org.dspace.handle.service.HandleService;
 import org.dspace.services.ConfigurationService;
 import org.dspace.statistics.Dataset;
 import org.dspace.statistics.content.DatasetDSpaceObjectGenerator;
@@ -36,7 +39,10 @@ import org.dspace.statistics.content.StatisticsDataVisits;
 import org.dspace.statistics.content.StatisticsListing;
 import org.dspace.statistics.content.StatisticsTable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.rest.webmvc.ResourceNotFoundException;
+import org.springframework.hateoas.PagedModel;
 import org.springframework.stereotype.Component;
 
 /**
@@ -51,13 +57,24 @@ public class UsageReportUtils {
     private ConfigurationService configurationService;
 
     @Autowired
-    private HandleService handleService;
+    private ItemService itemService;
+
+    @Autowired
+    private AuthorizeService authorizeService;
 
     public static final String TOTAL_VISITS_REPORT_ID = "TotalVisits";
     public static final String TOTAL_VISITS_PER_MONTH_REPORT_ID = "TotalVisitsPerMonth";
     public static final String TOTAL_DOWNLOADS_REPORT_ID = "TotalDownloads";
     public static final String TOP_COUNTRIES_REPORT_ID = "TopCountries";
     public static final String TOP_CITIES_REPORT_ID = "TopCities";
+
+    /**
+     * Points per page of the repository-wide TotalVisits report, the only report whose points are paged (see
+     * {@link #isPagedReport}): its ranking can hold every visited item of the repository.
+     */
+    public static final int DEFAULT_POINTS_PAGE_SIZE = 10;
+    public static final int MAX_POINTS_PAGE_SIZE = 100;
+    public static final Pageable FIRST_POINTS_PAGE = PageRequest.of(0, DEFAULT_POINTS_PAGE_SIZE);
 
     /**
      * Read a configured usage-report row limit, treating a value of 0 or lower as "no limit".
@@ -87,9 +104,7 @@ public class UsageReportUtils {
         throws SQLException, ParseException, SolrServerException, IOException {
         List<UsageReportRest> usageReports = new ArrayList<>();
         if (dso instanceof Site) {
-            UsageReportRest globalUsageStats = this.resolveGlobalUsageReport(context);
-            globalUsageStats.setId(dso.getID().toString() + "_" + TOTAL_VISITS_REPORT_ID);
-            usageReports.add(globalUsageStats);
+            usageReports.add(this.createUsageReport(context, dso, TOTAL_VISITS_REPORT_ID, FIRST_POINTS_PAGE));
         } else {
             usageReports.add(this.createUsageReport(context, dso, TOTAL_VISITS_REPORT_ID));
             usageReports.add(this.createUsageReport(context, dso, TOTAL_VISITS_PER_MONTH_REPORT_ID));
@@ -113,11 +128,28 @@ public class UsageReportUtils {
      */
     public UsageReportRest createUsageReport(Context context, DSpaceObject dso, String reportId)
         throws ParseException, SolrServerException, IOException {
+        return createUsageReport(context, dso, reportId, FIRST_POINTS_PAGE);
+    }
+
+    /**
+     * Creates the stat usage report based on the report id, with the given page of points if the report is paged
+     * (see {@link #isPagedReport}); other reports ignore the page and return all their points.
+     *
+     * @param context    DSpace context
+     * @param dso        DSpace object we want a stat usage report on
+     * @param reportId   Type of usage report requested
+     * @param pointsPage Page of points to return if the report is paged
+     * @return Rest object containing the stat usage report, see {@link UsageReportRest}
+     */
+    public UsageReportRest createUsageReport(Context context, DSpaceObject dso, String reportId, Pageable pointsPage)
+        throws ParseException, SolrServerException, IOException {
         try {
             UsageReportRest usageReportRest;
             switch (reportId) {
                 case TOTAL_VISITS_REPORT_ID:
-                    usageReportRest = resolveTotalVisits(context, dso);
+                    usageReportRest = isPagedReport(dso, reportId)
+                        ? resolveGlobalUsageReport(context, pointsPage)
+                        : resolveTotalVisits(context, dso);
                     usageReportRest.setReportType(TOTAL_VISITS_REPORT_ID);
                     break;
                 case TOTAL_VISITS_PER_MONTH_REPORT_ID:
@@ -149,45 +181,79 @@ public class UsageReportUtils {
     }
 
     /**
-     * Create stat usage report of the items most popular over entire site
+     * Whether the report returns its points one page at a time. Only the repository-wide TotalVisits report is
+     * paged: it ranks every visited item of the repository, which is too many to return at once.
      *
-     * @param context DSpace context
-     * @return Usage report with top most popular items
+     * @param dso      DSpace object the report is on
+     * @param reportId Type of usage report
+     * @return true if the points of the report are paged
      */
-    private UsageReportRest resolveGlobalUsageReport(Context context)
+    public boolean isPagedReport(DSpaceObject dso, String reportId) {
+        return dso instanceof Site && TOTAL_VISITS_REPORT_ID.equals(reportId);
+    }
+
+    /**
+     * Create stat usage report of the items most popular over entire site, with one page of the ranking
+     *
+     * @param context    DSpace context
+     * @param pointsPage Page of the ranking to return
+     * @return Usage report with the requested page of the most popular items
+     */
+    private UsageReportRest resolveGlobalUsageReport(Context context, Pageable pointsPage)
         throws SQLException, IOException, ParseException, SolrServerException {
-        // A value of 0 or lower means "no limit": return statistics for every item so the UI can paginate
-        // through all datasets instead of only ever showing the first page (see getConfiguredLimit).
+        // A value of 0 or lower means "no limit": every visited item is ranked so the UI can page through all
+        // datasets (see getConfiguredLimit).
         int topItemsLimit = getConfiguredLimit("usage-statistics.topItemsLimit");
 
-        StatisticsListing statListing = new StatisticsListing(
-            new StatisticsDataVisits());
+        StatisticsListing statListing = new StatisticsListing(new UnresolvedStatisticsDataVisits());
 
         // Adding a new generator for our top n items without a name length delimiter
         DatasetDSpaceObjectGenerator dsoAxis = new DatasetDSpaceObjectGenerator();
         dsoAxis.addDsoChild(Constants.ITEM, topItemsLimit, false, -1);
         statListing.addDatasetGenerator(dsoAxis);
 
-        Dataset dataset = statListing.getDataset(context, 1);
+        return createItemVisitsPage(context, statListing.getDataset(context, 1), pointsPage);
+    }
+
+    /**
+     * Create one page of the ranking of most viewed items. Only the items on that page are looked up in the
+     * database, so the cost of a page does not grow with the number of visited items.
+     *
+     * @param context    DSpace context
+     * @param itemVisits Ranking of the visited items, most viewed first: item ids as column labels, views in the
+     *                   first row
+     * @param pointsPage Page of the ranking to return
+     * @return Usage report with the points of the page and the paging of the whole ranking
+     */
+    UsageReportRest createItemVisitsPage(Context context, Dataset itemVisits, Pageable pointsPage)
+        throws SQLException {
+        List<String> itemIds = itemVisits.getColLabels();
+        int from = (int) Math.min(pointsPage.getOffset(), itemIds.size());
+        int to = (int) Math.min((long) from + pointsPage.getPageSize(), itemIds.size());
 
         UsageReportRest usageReportRest = new UsageReportRest();
-        for (int i = 0; i < dataset.getColLabels().size(); i++) {
-            UsageReportPointDsoTotalVisitsRest totalVisitPoint = new UsageReportPointDsoTotalVisitsRest();
-            totalVisitPoint.setType("item");
-            String urlOfItem = dataset.getColLabelsAttrs().get(i).get("url");
-            if (urlOfItem != null) {
-                String handle = StringUtils.substringAfterLast(urlOfItem, "handle/");
-                if (handle != null) {
-                    DSpaceObject dso = handleService.resolveToObject(context, handle);
-                    totalVisitPoint.setId(dso != null ? dso.getID().toString() : urlOfItem);
-                    totalVisitPoint.setLabel(dso != null ? dso.getName() : urlOfItem);
-                    totalVisitPoint.addValue("views", Integer.valueOf(dataset.getMatrix()[0][i]));
-                    usageReportRest.addPoint(totalVisitPoint);
-                }
-            }
+        for (int i = from; i < to; i++) {
+            usageReportRest.addPoint(createItemVisitsPoint(context, itemIds.get(i), itemVisits.getMatrix()[0][i]));
         }
+        usageReportRest.setPointsPage(new PagedModel.PageMetadata(pointsPage.getPageSize(),
+                                                                  pointsPage.getPageNumber(), itemIds.size()));
         usageReportRest.setReportType(TOTAL_VISITS_REPORT_ID);
         return usageReportRest;
+    }
+
+    private UsageReportPointDsoTotalVisitsRest createItemVisitsPoint(Context context, String itemId, String views)
+        throws SQLException {
+        // The statistics of a deleted item stay in Solr. It keeps its place in the ranking under the stored id, as
+        // leaving it out would need every ranked item to be looked up just to count the pages. The report can be
+        // public, so the title is only shown to those who may read the item.
+        Item item = itemService.findByIdOrLegacyId(context, itemId);
+        boolean readable = item != null && authorizeService.authorizeActionBoolean(context, item, Constants.READ);
+        UsageReportPointDsoTotalVisitsRest point = new UsageReportPointDsoTotalVisitsRest();
+        point.setType("item");
+        point.setId(item != null ? item.getID().toString() : itemId);
+        point.setLabel(readable ? item.getName() : itemId);
+        point.addValue("views", Integer.valueOf(views));
+        return point;
     }
 
     /**
@@ -400,5 +466,23 @@ public class UsageReportUtils {
         typeAxis.setMax(typeAxisMax);
         statListing.addDatasetGenerator(typeAxis);
         return statListing.getDataset(context, facetMinCount);
+    }
+
+    /**
+     * Visits that keep the raw DSO ids from Solr as labels. {@link StatisticsDataVisits} looks every result up in
+     * the database to name it, which made the repository-wide report time out once thousands of items had been
+     * visited; that report names only the items of the requested page instead.
+     */
+    private static class UnresolvedStatisticsDataVisits extends StatisticsDataVisits {
+
+        @Override
+        protected String getResultName(String value, DatasetQuery datasetQuery, Context context) {
+            return value;
+        }
+
+        @Override
+        protected Map<String, String> getAttributes(String value, DatasetQuery datasetQuery, Context context) {
+            return new HashMap<>();
+        }
     }
 }

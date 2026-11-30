@@ -54,13 +54,32 @@ public class UsageReportMatcher {
     ) {
         return allOf(
             matchUsageReport(id, reportType),
-            hasJsonPath("$.points", Matchers.containsInAnyOrder(
-                points.stream()
-                      .map(point -> UsageReportPointMatcher.matchUsageReportPoint(
-                          point.getId(), point.getLabel(), point.getType(), point.getValues().get("views")
-                      ))
-                      .collect(Collectors.toList()))
-            )
+            hasJsonPath("$.points", Matchers.containsInAnyOrder(toPointMatchers(points)))
         );
+    }
+
+    /**
+     * Matcher for the usage report including the {@link UsageReportPointRest} points in exactly the given order
+     *
+     * @param id         Id to match if of json of UsageReport
+     * @param reportType ReportType to match if of json of UsageReport
+     * @param points     Ordered list of points to match to the json of UsageReport's list of points
+     * @return The matcher
+     */
+    public static Matcher<? super Object> matchUsageReportWithOrderedPoints(
+        String id, String reportType, List<UsageReportPointRest> points
+    ) {
+        return allOf(
+            matchUsageReport(id, reportType),
+            hasJsonPath("$.points", Matchers.contains(toPointMatchers(points)))
+        );
+    }
+
+    private static List<Matcher<? super Object>> toPointMatchers(List<UsageReportPointRest> points) {
+        return points.stream()
+                     .map(point -> UsageReportPointMatcher.matchUsageReportPoint(
+                         point.getId(), point.getLabel(), point.getType(), point.getValues().get("views")
+                     ))
+                     .collect(Collectors.toList());
     }
 }

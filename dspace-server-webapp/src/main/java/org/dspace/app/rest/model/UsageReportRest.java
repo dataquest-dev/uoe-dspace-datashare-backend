@@ -10,8 +10,10 @@ package org.dspace.app.rest.model;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.dspace.app.rest.RestResourceController;
+import org.springframework.hateoas.PagedModel;
 
 /**
  * This class serves as a REST representation of a Usage Report from the DSpace statistics
@@ -26,6 +28,12 @@ public class UsageReportRest extends BaseObjectRest<String> {
     @JsonProperty(value = "report-type")
     private String reportType;
     private List<UsageReportPointRest> points;
+    /**
+     * Paging of the points, only set when the report returns one page of points at a time. Not named "page", as
+     * clients (e.g. the Angular UI) treat any object with a "page" as a paginated list.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PagedModel.PageMetadata pointsPage;
 
     /**
      * Returns the category of this Rest object, {@link #CATEGORY}
@@ -121,5 +129,13 @@ public class UsageReportRest extends BaseObjectRest<String> {
      */
     public void setPoints(List<UsageReportPointRest> points) {
         this.points = points;
+    }
+
+    public PagedModel.PageMetadata getPointsPage() {
+        return pointsPage;
+    }
+
+    public void setPointsPage(PagedModel.PageMetadata pointsPage) {
+        this.pointsPage = pointsPage;
     }
 }
