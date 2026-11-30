@@ -20,6 +20,7 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
@@ -61,6 +62,8 @@ import org.dspace.content.factory.ContentServiceFactory;
 import org.dspace.contentreport.QueryOperator;
 import org.dspace.contentreport.QueryPredicate;
 import org.dspace.core.Constants;
+import org.dspace.embargo.factory.EmbargoServiceFactory;
+import org.dspace.embargo.service.EmbargoService;
 import org.dspace.eperson.Group;
 import org.dspace.eperson.factory.EPersonServiceFactory;
 import org.dspace.eperson.service.GroupService;
@@ -89,6 +92,7 @@ public class ItemServiceIT extends AbstractIntegrationTestWithDatabase {
     protected VersioningService versioningService = VersionServiceFactory.getInstance().getVersionService();
     protected AuthorizeService authorizeService = AuthorizeServiceFactory.getInstance().getAuthorizeService();
     protected GroupService groupService = EPersonServiceFactory.getInstance().getGroupService();
+    protected EmbargoService embargoService = EmbargoServiceFactory.getInstance().getEmbargoService();
 
     Community community;
     Collection collection1;
@@ -1083,6 +1087,55 @@ public class ItemServiceIT extends AbstractIntegrationTestWithDatabase {
                 after.stream().anyMatch(rp -> rp.getStartDate() == null || !rp.getStartDate().after(new Date())));
             assertTrue("the item-level embargo (future-dated READ) must still be present after the move",
                 after.stream().anyMatch(rp -> rp.getStartDate() != null && rp.getStartDate().after(new Date())));
+            // #1205: an embargo is a TYPE_CUSTOM policy with a start date, also after the move.
+            assertTrue("the item-level embargo policy must stay TYPE_CUSTOM after the move",
+                after.stream().allMatch(rp -> ResourcePolicy.TYPE_CUSTOM.equals(rp.getRpType())));
+        } finally {
+            context.restoreAuthSystemState();
+        }
+    }
+
+    @Test
+    public void testMoveItemWithInheritPoliciesKeepsEmbargoPolicyCustom() throws Exception {
+        // #1205: the embargo applied on approval (dc.date.embargo -> EmbargoSetter) is a TYPE_CUSTOM READ
+        // policy with a start date. A move with inherit policies must keep it TYPE_CUSTOM, not TYPE_INHERITED.
+        context.turnOffAuthorisationSystem();
+        try {
+            Group anonymous = groupService.findByName(context, Group.ANONYMOUS);
+
+            Collection source = CollectionBuilder.createCollection(context, community).build();
+            Collection destination = CollectionBuilder.createCollection(context, community).build();
+
+            Item embargoedItem = ItemBuilder.createItem(context, source)
+                .withMetadata("dc", "date", "embargo", LocalDate.now().plusYears(1).toString())
+                .build();
+            Bitstream bitstream = BitstreamBuilder
+                .createBitstream(context, embargoedItem, InputStream.nullInputStream())
+                .build();
+            // Apply the embargo the same way approval does (InstallItemService.finishItem).
+            embargoService.setEmbargo(context, embargoedItem);
+
+            List<ResourcePolicy> before =
+                authorizeService.getPoliciesActionFilter(context, bitstream, Constants.READ);
+            assertEquals(1, before.size());
+            assertEquals(anonymous, before.get(0).getGroup());
+            assertEquals("precondition: the embargo set on approval is TYPE_CUSTOM",
+                ResourcePolicy.TYPE_CUSTOM, before.get(0).getRpType());
+            assertTrue("precondition: the embargo READ policy is future-dated",
+                before.get(0).getStartDate() != null && before.get(0).getStartDate().after(new Date()));
+            long liftTime = before.get(0).getStartDate().getTime();
+
+            itemService.move(context, embargoedItem, source, destination, true);
+
+            List<ResourcePolicy> after =
+                authorizeService.getPoliciesActionFilter(context, bitstream, Constants.READ);
+            assertEquals(1, after.size());
+            ResourcePolicy embargoPolicy = after.get(0);
+            assertEquals(anonymous, embargoPolicy.getGroup());
+            assertNotNull("the embargo must survive the move", embargoPolicy.getStartDate());
+            assertEquals("the embargo must keep its lift date", liftTime, embargoPolicy.getStartDate().getTime());
+            assertEquals("the embargo policy must stay TYPE_CUSTOM after the move",
+                ResourcePolicy.TYPE_CUSTOM, embargoPolicy.getRpType());
         } finally {
             context.restoreAuthSystemState();
         }

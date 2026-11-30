@@ -1268,6 +1268,9 @@ public class ItemServiceImpl extends DSpaceObjectServiceImpl<Item> implements It
                     Date boundary = perPrincipal.get(principalKey(rp));
                     if (boundary != null && (rp.getStartDate() == null || rp.getStartDate().before(boundary))) {
                         rp.setStartDate(copyDate(boundary));
+                        // #1205: an embargo is a TYPE_CUSTOM policy with a start date (as set on approval by
+                        // the EmbargoSetter); a deferred inherited policy is now that embargo, not an inherited one.
+                        rp.setRpType(ResourcePolicy.TYPE_CUSTOM);
                         deferred.add(rp);
                     }
                 }
