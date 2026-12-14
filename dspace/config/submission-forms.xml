@@ -236,20 +236,22 @@
 
             <!--*****
             Relation (Is Version Of) *****-->
-            <field>
-                <dc-schema>dc</dc-schema>
-                <dc-element>relation</dc-element>
-                <dc-qualifier>isversionof</dc-qualifier>
-                <repeatable>false</repeatable>
-                <label>Relation (Is Version Of)</label>
-                <input-type>onebox</input-type>
-                <hint> If there is another version of this dataset lodged in this repository or
-                    another
-                    archive (for example, in the UK Data Archive) enter the persistent identifier
-                    (e.g., DOI) of the corresponding
-                    item. </hint>
-                <required></required>
-            </field>
+            <row>
+                <field>
+                    <dc-schema>dc</dc-schema>
+                    <dc-element>relation</dc-element>
+                    <dc-qualifier>isversionof</dc-qualifier>
+                    <repeatable>false</repeatable>
+                    <label>Relation (Is Version Of)</label>
+                    <input-type>onebox</input-type>
+                    <hint> If there is another version of this dataset lodged in this repository or
+                        another
+                        archive (for example, in the UK Data Archive) enter the persistent identifier
+                        (e.g., DOI) of the corresponding
+                        item. </hint>
+                    <required></required>
+                </field>
+            </row>
 
             <!--*****
             Publications and other outputs *****-->
