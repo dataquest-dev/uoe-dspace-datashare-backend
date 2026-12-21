@@ -1,16 +1,16 @@
-# DSpace Docker image build for hub.docker.com
+# Edinburgh DataShare Docker image build for GitHub Container Registry (ghcr.io/uoemainlibrary/datashare)
 name: Docker images
 
-# Run this Build for all pushes to 'main' or maintenance branches, or tagged releases.
-# Also run for PRs to ensure PR doesn't break Docker build process
+# Run this Build for all pushes to the DataShare branch, or tagged releases (e.g. "5.0.5").
+# Also run for PRs to ensure PR doesn't break Docker build process. PRs never publish an image.
+# Can also be started by hand. This publishes images tagged with the name of the selected branch or tag.
 # NOTE: uses "reusable-docker-build.yml" to actually build each of the Docker images.
 on:
   push:
     branches:
-      - main
-      - 'dspace-**'
+      - 'datashare-UoEMainLibrary-dspace-8_x'
     tags:
-      - 'dspace-**'
+      - '[0-9]+.[0-9]+.[0-9]+'
     # Don't run if PR is only updating static documentation
     paths-ignore:
       - '.gitignore'
@@ -26,6 +26,14 @@ on:
       - 'LICENSES_THIRD_PARTY'
       - 'NOTICE'
       - '**/*.md'
+  workflow_dispatch:
+
+# Build one commit at a time per branch. Otherwise a slow older build could overwrite the images of a newer one.
+# NOTE: Only re-run the newest run. A re-run of an older run moves the branch tag back to the old commit.
+# A new commit in a PR cancels the running build of that PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read  #  to fetch code (actions/checkout)
@@ -33,146 +41,93 @@ permissions:
 
 jobs:
   ####################################################
-  # Build/Push the 'dspace/dspace-dependencies' image.
+  # Build/Push the 'datashare/dspace-dependencies' image.
   # This image is used by all other DSpace build jobs.
   ####################################################
   dspace-dependencies:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-dependencies
-      image_name: dspace/dspace-dependencies
+      image_name: uoemainlibrary/datashare/dspace-dependencies
       dockerfile_path: ./Dockerfile.dependencies
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
 
   #######################################
-  # Build/Push the 'dspace/dspace' image
+  # Build/Push the 'datashare/dspace' image
   #######################################
   dspace:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     # Must run after 'dspace-dependencies' job above
     needs: dspace-dependencies
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-prod
-      image_name: dspace/dspace
+      image_name: uoemainlibrary/datashare/dspace
       dockerfile_path: ./Dockerfile
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-      # Enable redeploy of sandbox & demo if the branch for this image matches the deployment branch of
-      # these sites as specified in reusable-docker-build.xml
-      REDEPLOY_SANDBOX_URL: ${{ secrets.REDEPLOY_SANDBOX_URL }}
-      REDEPLOY_DEMO_URL: ${{ secrets.REDEPLOY_DEMO_URL }}
-
-  #############################################################
-  # Build/Push the 'dspace/dspace' image ('-test' tag)
-  #############################################################
-  dspace-test:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
-    # Must run after 'dspace-dependencies' job above
-    needs: dspace-dependencies
-    uses: ./.github/workflows/reusable-docker-build.yml
-    with:
-      build_id: dspace-test
-      image_name: dspace/dspace
-      dockerfile_path: ./Dockerfile.test
-      # As this is a test/development image, its tags are all suffixed with "-test". Otherwise, it uses the same
-      # tagging logic as the primary 'dspace/dspace' image above.
-      tags_flavor: suffix=-test
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+      # Build from the 'dspace-dependencies' image which was just built by the job above
+      dockerfile_build_args: |
+        DOCKER_OWNER=uoemainlibrary/datashare
+        DSPACE_VERSION=${{ github.base_ref || github.ref_name }}
 
   ###########################################
-  # Build/Push the 'dspace/dspace-cli' image
+  # Build/Push the 'datashare/dspace-cli' image
   ###########################################
   dspace-cli:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     # Must run after 'dspace-dependencies' job above
     needs: dspace-dependencies
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-cli
-      image_name: dspace/dspace-cli
+      image_name: uoemainlibrary/datashare/dspace-cli
       dockerfile_path: ./Dockerfile.cli
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+      # Build from the 'dspace-dependencies' image which was just built by the job above
+      dockerfile_build_args: |
+        DOCKER_OWNER=uoemainlibrary/datashare
+        DSPACE_VERSION=${{ github.base_ref || github.ref_name }}
 
   ###########################################
-  # Build/Push the 'dspace/dspace-solr' image
+  # Build/Push the 'datashare/dspace-solr' image
+  # Only for tests & local development. Production uses its own Solr.
   ###########################################
   dspace-solr:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-solr
-      image_name: dspace/dspace-solr
+      image_name: uoemainlibrary/datashare/dspace-solr
       dockerfile_path: ./dspace/src/main/docker/dspace-solr/Dockerfile
       # Must pass solrconfigs to the Dockerfile so that it can find the required Solr config files
       dockerfile_additional_contexts: 'solrconfigs=./dspace/solr/'
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-      # Enable redeploy of sandbox & demo SOLR instance whenever dspace-solr image changes for deployed branch.
-      # These URLs MUST use different secrets than 'dspace/dspace' image build above as they are deployed separately.
-      REDEPLOY_SANDBOX_URL: ${{ secrets.REDEPLOY_SANDBOX_SOLR_URL }}
-      REDEPLOY_DEMO_URL: ${{ secrets.REDEPLOY_DEMO_SOLR_URL }}
 
   ###########################################################
-  # Build/Push the 'dspace/dspace-postgres-pgcrypto' image
+  # Build/Push the 'datashare/dspace-postgres-pgcrypto' image
+  # Only for tests & local development. Production uses its own PostgreSQL.
   ###########################################################
   dspace-postgres-pgcrypto:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-postgres-pgcrypto-prod
-      image_name: dspace/dspace-postgres-pgcrypto
+      image_name: uoemainlibrary/datashare/dspace-postgres-pgcrypto
       # Must build out of subdirectory to have access to install script for pgcrypto.
       # NOTE: this context will build the image based on the Dockerfile in the specified directory
       dockerfile_context: ./dspace/src/main/docker/dspace-postgres-pgcrypto/
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-
-  ########################################################################
-  # Build/Push the 'dspace/dspace-postgres-pgcrypto' image (-loadsql tag)
-  ########################################################################
-  dspace-postgres-pgcrypto-loadsql:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
-    uses: ./.github/workflows/reusable-docker-build.yml
-    with:
-      build_id: dspace-postgres-pgcrypto-loadsql
-      image_name: dspace/dspace-postgres-pgcrypto
-      # Must build out of subdirectory to have access to install script for pgcrypto.
-      # NOTE: this context will build the image based on the Dockerfile in the specified directory
-      dockerfile_context: ./dspace/src/main/docker/dspace-postgres-pgcrypto-curl/
-      # Suffix all tags with "-loadsql". Otherwise, it uses the same
-      # tagging logic as the primary 'dspace/dspace-postgres-pgcrypto' image above.
-      tags_flavor: suffix=-loadsql
-    secrets:
-      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
 
   #################################################################################
   # Test Deployment via Docker to ensure newly built images are working properly
   #################################################################################
   docker-deploy:
-    # Ensure this job never runs on forked repos. It's only executed for 'dspace/dspace'
-    if: github.repository == 'dspace/dspace'
+    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
     runs-on: ubuntu-latest
     # Must run after all major images are built
-    needs: [dspace, dspace-test, dspace-cli, dspace-postgres-pgcrypto, dspace-solr]
+    needs: [dspace, dspace-cli, dspace-postgres-pgcrypto, dspace-solr]
     env:
       # Override defaults dspace.server.url because backend starts at http://127.0.0.1:8080
       dspace__P__server__P__url: http://127.0.0.1:8080/server
@@ -185,15 +140,12 @@ jobs:
       signposting__P__enabled: true
       sword__D__server__P__enabled: true
       swordv2__D__server__P__enabled: true
-      # If this is a PR against main (default branch), use "latest".
-      # Else if this is a PR against a different branch, used the base branch name.
-      # Else if this is a commit on main (default branch), use the "latest" tag.
-      # Else, just use the branch name.
+      # If this is a PR, use the base branch name. Else, just use the branch (or tag) name.
       # NOTE: DSPACE_VER is used because our docker compose scripts default to using the "-test" image.
-      DSPACE_VER: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && 'latest') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref) || (github.ref_name == github.event.repository.default_branch && 'latest') || github.ref_name }}
-      # Docker Registry to use for Docker compose scripts below.
-      # We use GitHub's Container Registry to avoid aggressive rate limits at DockerHub.
+      DSPACE_VER: ${{ github.base_ref || github.ref_name }}
+      # Docker Registry & owner to use for Docker compose scripts below. This selects the images built above.
       DOCKER_REGISTRY: ghcr.io
+      DOCKER_OWNER: uoemainlibrary/datashare
     steps:
       # Checkout our codebase (to get access to Docker Compose scripts)
       - name: Checkout codebase
@@ -207,14 +159,23 @@ jobs:
           path: /tmp/docker
           merge-multiple: true
       # Load each of the images into Docker by calling "docker image load" for each.
-      # This ensures we are using the images just built & not any prior versions on DockerHub
+      # This ensures we are using the images just built & not any prior versions on GHCR. (If one fails to load, stop here.)
       - name: Load all downloaded Docker images
         run: |
-          find /tmp/docker -type f -name "*.tar" -exec docker image load --input "{}" \;
+          for tar in /tmp/docker/*.tar; do docker image load --input "$tar"; done
           docker image ls -a
-      # Start backend using our compose script in the codebase.
+      # Start backend using our compose script in the codebase. DataShare needs some help to start with an EMPTY database:
+      # 1. "datacite.mds.host" has no default value and the backend doesn't start without it.
+      # 2. The test data loaded below requires the handle prefix "123456789".
+      # 3. The DataShare database migrations need a metadata schema "ds", which no migration creates. So, the first
+      #    "database migrate" stops there (that's expected). We add the schema & the backend migrates the rest on startup.
       - name: Start backend in Docker
         run: |
+          printf "datacite.mds.host = mds.test.datacite.org\nhandle.prefix = 123456789\n" > dspace/config/local.cfg
+          docker compose -f docker-compose.yml up -d dspacedb dspacesolr
+          timeout 2m bash -c 'until docker exec dspacedb pg_isready -h 127.0.0.1 -U dspace; do sleep 2; done'
+          docker compose -f docker-compose-cli.yml run --rm dspace-cli database migrate || true
+          docker exec dspacedb psql -U dspace -d dspace -v ON_ERROR_STOP=1 -c "INSERT INTO metadataschemaregistry (namespace, short_id) VALUES ('http://datashare.ed.ac.uk/ds', 'ds') ON CONFLICT DO NOTHING"
           docker compose -f docker-compose.yml up -d
           sleep 10
           docker container ls
@@ -273,6 +234,10 @@ jobs:
           result=$(wget -O- -q http://127.0.0.1:8000/)
           echo "$result"
           echo "$result" | grep -oE "Handle Proxy"
+      - name: Error logs of backend (if error in startup)
+        if: ${{ failure() }}
+        run: |
+          docker compose -f docker-compose.yml logs
       # Shutdown our containers
       - name: Shutdown Docker containers
         run: |
