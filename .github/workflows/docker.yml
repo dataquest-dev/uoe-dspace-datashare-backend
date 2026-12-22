@@ -1,4 +1,5 @@
-# Edinburgh DataShare Docker image build for GitHub Container Registry (ghcr.io/uoemainlibrary/datashare)
+# Edinburgh DataShare Docker image build for GitHub Container Registry (ghcr.io/uoemainlibrary/datashare).
+# The dataquest-dev fork publishes its own images to ghcr.io/dataquest-dev/datashare.
 name: Docker images
 
 # Run this Build for all pushes to the DataShare branch, or tagged releases (e.g. "5.0.5").
@@ -45,48 +46,48 @@ jobs:
   # This image is used by all other DSpace build jobs.
   ####################################################
   dspace-dependencies:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-dependencies
-      image_name: uoemainlibrary/datashare/dspace-dependencies
+      image_name: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare/dspace-dependencies
       dockerfile_path: ./Dockerfile.dependencies
 
   #######################################
   # Build/Push the 'datashare/dspace' image
   #######################################
   dspace:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     # Must run after 'dspace-dependencies' job above
     needs: dspace-dependencies
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-prod
-      image_name: uoemainlibrary/datashare/dspace
+      image_name: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare/dspace
       dockerfile_path: ./Dockerfile
       # Build from the 'dspace-dependencies' image which was just built by the job above
       dockerfile_build_args: |
-        DOCKER_OWNER=uoemainlibrary/datashare
+        DOCKER_OWNER=${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare
         DSPACE_VERSION=${{ github.base_ref || github.ref_name }}
 
   ###########################################
   # Build/Push the 'datashare/dspace-cli' image
   ###########################################
   dspace-cli:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     # Must run after 'dspace-dependencies' job above
     needs: dspace-dependencies
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-cli
-      image_name: uoemainlibrary/datashare/dspace-cli
+      image_name: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare/dspace-cli
       dockerfile_path: ./Dockerfile.cli
       # Build from the 'dspace-dependencies' image which was just built by the job above
       dockerfile_build_args: |
-        DOCKER_OWNER=uoemainlibrary/datashare
+        DOCKER_OWNER=${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare
         DSPACE_VERSION=${{ github.base_ref || github.ref_name }}
 
   ###########################################
@@ -94,12 +95,12 @@ jobs:
   # Only for tests & local development. Production uses its own Solr.
   ###########################################
   dspace-solr:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-solr
-      image_name: uoemainlibrary/datashare/dspace-solr
+      image_name: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare/dspace-solr
       dockerfile_path: ./dspace/src/main/docker/dspace-solr/Dockerfile
       # Must pass solrconfigs to the Dockerfile so that it can find the required Solr config files
       dockerfile_additional_contexts: 'solrconfigs=./dspace/solr/'
@@ -109,12 +110,12 @@ jobs:
   # Only for tests & local development. Production uses its own PostgreSQL.
   ###########################################################
   dspace-postgres-pgcrypto:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     uses: ./.github/workflows/reusable-docker-build.yml
     with:
       build_id: dspace-postgres-pgcrypto-prod
-      image_name: uoemainlibrary/datashare/dspace-postgres-pgcrypto
+      image_name: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare/dspace-postgres-pgcrypto
       # Must build out of subdirectory to have access to install script for pgcrypto.
       # NOTE: this context will build the image based on the Dockerfile in the specified directory
       dockerfile_context: ./dspace/src/main/docker/dspace-postgres-pgcrypto/
@@ -123,8 +124,8 @@ jobs:
   # Test Deployment via Docker to ensure newly built images are working properly
   #################################################################################
   docker-deploy:
-    # Only 'UoEMainLibrary/dspace-datashare-backend' publishes images. PRs never publish, so they also run on forked repos.
-    if: github.event_name == 'pull_request' || github.repository == 'uoemainlibrary/dspace-datashare-backend'
+    # Only UoEMainLibrary and dataquest-dev publish images. PRs never publish, so they also run on forked repos.
+    if: github.event_name == 'pull_request' || github.repository_owner == 'UoEMainLibrary' || github.repository_owner == 'dataquest-dev'
     runs-on: ubuntu-latest
     # Must run after all major images are built
     needs: [dspace, dspace-cli, dspace-postgres-pgcrypto, dspace-solr]
@@ -145,7 +146,7 @@ jobs:
       DSPACE_VER: ${{ github.base_ref || github.ref_name }}
       # Docker Registry & owner to use for Docker compose scripts below. This selects the images built above.
       DOCKER_REGISTRY: ghcr.io
-      DOCKER_OWNER: uoemainlibrary/datashare
+      DOCKER_OWNER: ${{ github.repository_owner == 'dataquest-dev' && 'dataquest-dev' || 'uoemainlibrary' }}/datashare
     steps:
       # Checkout our codebase (to get access to Docker Compose scripts)
       - name: Checkout codebase
